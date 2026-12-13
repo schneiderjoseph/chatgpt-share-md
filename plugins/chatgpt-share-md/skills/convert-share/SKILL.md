@@ -41,14 +41,6 @@ On Windows PowerShell, if `${CLAUDE_PLUGIN_ROOT}` is unavailable in the shell, r
 python "$env:CLAUDE_PLUGIN_ROOT\bin\chatgpt_share_md.py" "<SHARE_URL_OR_HTML>" -o "<OUTPUT.md>"
 ```
 
-If the package is installed in the environment, this equivalent works too:
-
-```bash
-chatgpt-share-md "<SHARE_URL_OR_HTML>" -o "<OUTPUT.md>"
-# or
-python -m chatgpt_share_md "<SHARE_URL_OR_HTML>" -o "<OUTPUT.md>"
-```
-
 4. Confirm success by reporting:
    - Output file path
    - Message count (from the CLI stdout)
