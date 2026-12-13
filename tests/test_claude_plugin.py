@@ -41,6 +41,7 @@ class ClaudePluginTests(unittest.TestCase):
         for body in (
             b"null", b"{}", b"not JSON", b"", b'{"linear_conversation":[]}', TimeoutError(),
             json.dumps({**DATA, "title": ["invalid"]}).encode(),
+            json.dumps({"linear_conversation": [*DATA["linear_conversation"], {"message": "invalid"}]}).encode(),
             b'{"linear_conversation":[{"message":{"content":"hello"}}]}',
             b'{"linear_conversation":[{"message":{"content":{"parts":"hello"}}}]}',
         ):

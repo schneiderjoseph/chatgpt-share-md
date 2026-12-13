@@ -315,10 +315,12 @@ def extract_messages(
 
     for node in nodes:
         if not isinstance(node, dict):
-            continue
+            return []
         message = node.get("message")
-        if not isinstance(message, dict):
+        if message is None:  # Root and placeholder nodes have no message.
             continue
+        if not isinstance(message, dict):
+            return []
 
         metadata = message.get("metadata")
         if isinstance(metadata, dict) and metadata.get("is_visually_hidden_from_conversation") is True:
