@@ -13,7 +13,7 @@
       "name": "chatgpt-share-md",
       "source": "./plugins/chatgpt-share-md",
       "description": "Always convert ChatGPT share links (chatgpt.com/share/...) into Markdown files.",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": {
         "name": "Schneider Joseph",
         "url": "https://github.com/schneiderjoseph"

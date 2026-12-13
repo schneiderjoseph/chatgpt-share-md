@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime as dt
+import http.client
 import json
 import re
 import sys
@@ -14,7 +15,7 @@ import urllib.parse
 import urllib.request
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -50,9 +51,9 @@ def normalize_share_url(url: str) -> str:
     path = parsed.path or ""
 
     if host in {"chatgpt.com", "www.chatgpt.com", "chat.openai.com", "www.chat.openai.com"}:
-        if "/share/" in path:
+        if re.fullmatch(r"/share/[A-Za-z0-9_-]+/?", path):
             return urllib.parse.urlunparse(
-                ("https", host.removeprefix("www."), path, "", "", "")
+                ("https", host.removeprefix("www."), path.rstrip("/"), "", "", "")
             )
 
     raise ConvertError(
@@ -61,13 +62,12 @@ def normalize_share_url(url: str) -> str:
     )
 
 
-def fetch_html(url: str, timeout: int) -> str:
-    url = normalize_share_url(url)
+def fetch_text(url: str, timeout: int, accept: str) -> str:
     request = urllib.request.Request(
         url,
         headers={
             "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml",
+            "Accept": accept,
             "Accept-Language": "en-US,en;q=0.9",
         },
     )
@@ -77,19 +77,40 @@ def fetch_html(url: str, timeout: int) -> str:
             return response.read().decode(charset, errors="replace")
     except urllib.error.HTTPError as exc:
         raise ConvertError(f"HTTP {exc.code} while fetching {url}") from exc
-    except urllib.error.URLError as exc:
-        raise ConvertError(f"Could not fetch URL: {exc.reason}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise ConvertError(f"Could not fetch URL: {exc}") from exc
 
 
 def read_source(source: str, timeout: int) -> tuple[str, str | None]:
     if is_url(source):
         url = normalize_share_url(source)
-        return fetch_html(url, timeout), url
+        return fetch_text(url, timeout, "text/html,application/xhtml+xml"), url
 
     path = Path(source).expanduser().resolve()
     if not path.is_file():
         raise ConvertError(f"File not found: {path}")
     return path.read_text(encoding="utf-8", errors="replace"), None
+
+
+def conversations(source: str, timeout: int) -> Iterator[tuple[dict[str, Any], str | None]]:
+    # Public pages can be empty shells. Only fetch HTML if JSON yields no usable messages.
+    if is_url(source):
+        url = normalize_share_url(source)
+        share_id = url.rsplit("/", 1)[1]
+        try:
+            data = json.loads(fetch_text(
+                f"https://chatgpt.com/backend-api/share/{share_id}", timeout, "application/json"
+            ))
+        except (ConvertError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("linear_conversation"), list):
+            if data.get("title") is None or isinstance(data["title"], str):
+                yield data, url
+
+    html, url = read_source(source, timeout)
+    payload = load_indexed_payload(extract_stream_chunks(html))
+    root = resolve_indexed_payload(payload) if isinstance(payload, list) else payload
+    yield find_shared_conversation(root), url
 
 
 def extract_stream_chunks(html: str) -> list[str]:
@@ -299,15 +320,27 @@ def extract_messages(
         if not isinstance(message, dict):
             continue
 
+        metadata = message.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("is_visually_hidden_from_conversation") is True:
+            continue
+
         author = message.get("author") or {}
+        if not isinstance(author, dict):
+            return []
         role = author.get("role") or author.get("name") or "unknown"
+        if not isinstance(role, str):
+            return []
         if role == "tool" and not include_tools:
             continue
         if role == "system" and not include_system:
             continue
 
         content = message.get("content") or {}
+        if not isinstance(content, dict):
+            return []
         parts = content.get("parts") or []
+        if not isinstance(parts, list):
+            return []
         text = "\n".join(
             rendered
             for rendered in (render_part(part).strip() for part in parts)
@@ -435,21 +468,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
 
     try:
-        html, source_url = read_source(args.source, args.timeout)
-        chunks = extract_stream_chunks(html)
-        payload = load_indexed_payload(chunks)
-        root = (
-            resolve_indexed_payload(payload)
-            if isinstance(payload, list)
-            else payload
-        )
-        conversation = find_shared_conversation(root)
-        messages = extract_messages(
-            conversation,
-            include_tools=args.include_tools,
-            include_system=args.include_system,
-        )
-        if not messages:
+        for conversation, source_url in conversations(args.source, args.timeout):
+            messages = extract_messages(
+                conversation,
+                include_tools=args.include_tools,
+                include_system=args.include_system,
+            )
+            if messages:
+                break
+        else:
             raise ConvertError("Conversation payload found, but it contained no messages.")
 
         markdown = build_markdown(conversation, messages, source_url or args.source)
